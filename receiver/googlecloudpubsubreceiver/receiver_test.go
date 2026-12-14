@@ -7,6 +7,8 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/collector/component"
+	"go.opentelemetry.io/collector/consumer"
 	"go.opentelemetry.io/collector/consumer/consumertest"
 	"go.opentelemetry.io/collector/exporter/exporterhelper"
 	"go.opentelemetry.io/collector/pdata/plog"
@@ -247,6 +250,66 @@ func TestReceiver(t *testing.T) {
 
 	assert.NoError(t, receiver.Shutdown(ctx))
 	assert.NoError(t, receiver.Shutdown(ctx))
+}
+
+func TestAcknowledgementAfterLogConsumerError(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		retry           bool
+		wantFailureAcks int
+	}{
+		{name: "default", wantFailureAcks: 1},
+		{name: "retry", retry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			srv, receiver := createBaseReceiver()
+			t.Cleanup(func() {
+				assert.NoError(t, receiver.Shutdown(context.Background()))
+				assert.NoError(t, srv.Close())
+			})
+
+			const topic = "projects/my-project/topics/otlp"
+			_, err := srv.GServer.CreateTopic(ctx, &pb.Topic{Name: topic})
+			require.NoError(t, err)
+			_, err = srv.GServer.CreateSubscription(ctx, &pb.Subscription{
+				Topic:              topic,
+				Name:               receiver.config.Subscription,
+				AckDeadlineSeconds: 10,
+			})
+			require.NoError(t, err)
+
+			var attempts atomic.Int32
+			receiver.logsConsumer, err = consumer.NewLogs(func(context.Context, plog.Logs) error {
+				if attempts.Add(1) == 1 {
+					return errors.New("downstream log consumer failed")
+				}
+				return nil
+			})
+			require.NoError(t, err)
+			receiver.config.Encoding = "otlp_proto_log"
+			receiver.config.RetryOnLogConsumerError = tc.retry
+			receiver.config.FlowControlConfig.TriggerAckBatchDuration = 20 * time.Millisecond
+			receiver.obsrecv, err = receiverhelper.NewObsReport(receiverhelper.ObsReportSettings{
+				ReceiverID:             component.NewID(metadata.Type),
+				Transport:              reportTransport,
+				ReceiverCreateSettings: receiver.settings,
+			})
+			require.NoError(t, err)
+			require.NoError(t, receiver.Start(ctx, fakeHost{}))
+
+			failedID := srv.Publish(topic, createLogExport(), nil)
+			require.Eventually(t, func() bool { return attempts.Load() == 1 }, 5*time.Second, 10*time.Millisecond)
+
+			successID := srv.Publish(topic, createLogExport(), nil)
+			require.Eventually(t, func() bool {
+				message := srv.Message(successID)
+				return message != nil && message.Acks == 1
+			}, 5*time.Second, 10*time.Millisecond)
+			require.Equal(t, tc.wantFailureAcks, srv.Message(failedID).Acks)
+			require.Equal(t, int32(2), attempts.Load())
+		})
+	}
 }
 
 func TestEncodingMultipleConsumersForAnEncoding(t *testing.T) {

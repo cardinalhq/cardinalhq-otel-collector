@@ -47,6 +47,9 @@ properties:
   project:
     description: Google Cloud Project ID where the Pubsub client will connect to
     type: string
+  retry_on_log_consumer_error:
+    description: RetryOnLogConsumerError leaves a Pub/Sub message unacknowledged when the downstream log consumer returns an error, allowing Pub/Sub to redeliver it.
+    type: boolean
   subscription:
     description: The fully qualified resource name of the Pubsub subscription
     type: string

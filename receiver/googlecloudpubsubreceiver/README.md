@@ -50,6 +50,9 @@ The following configuration options are supported:
 
   The record timestamps are left as the encoder set them; use a `transform` processor to derive one from
   `publish_time` if wanted.
+* `retry_on_log_consumer_error` (Optional, logs only, default `false`): leave the Pub/Sub message eligible for
+  redelivery when the downstream log consumer returns an error. Pair this with a pipeline that waits for the
+  exporter result when delivery depends on downstream persistence.
 * `flow_control` (Optional): Allows to fine tune the flow control settings for the subscription stream. See
   [Flow control](#flow-control) for more details.
 

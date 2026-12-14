@@ -46,6 +46,10 @@ type Config struct {
 	// log record decoded from the message. Logs only; traces and metrics are unchanged.
 	IncludeMetadata bool `mapstructure:"include_metadata"`
 
+	// RetryOnLogConsumerError leaves a Pub/Sub message unacknowledged when the
+	// downstream log consumer returns an error, allowing Pub/Sub to redeliver it.
+	RetryOnLogConsumerError bool `mapstructure:"retry_on_log_consumer_error"`
+
 	// The client id that will be used by Pubsub to make load balancing decisions
 	ClientID string `mapstructure:"client_id"`
 

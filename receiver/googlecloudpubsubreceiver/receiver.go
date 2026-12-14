@@ -319,6 +319,9 @@ func (receiver *pubsubReceiver) handleLog(ctx context.Context, message *pubsubpb
 	ctx = receiver.obsrecv.StartLogsOp(ctx)
 	err = receiver.logsConsumer.ConsumeLogs(ctx, otlpData)
 	receiver.obsrecv.EndLogsOp(ctx, reportFormatProtobuf, count, err)
+	if receiver.config.RetryOnLogConsumerError {
+		return err
+	}
 	return nil
 }
 

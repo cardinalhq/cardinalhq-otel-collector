@@ -46,7 +46,8 @@ func TestLoadConfig(t *testing.T) {
 				TimeoutSettings: exporterhelper.TimeoutConfig{
 					Timeout: 20 * time.Second,
 				},
-				Subscription: "projects/my-project/subscriptions/otlp-subscription",
+				Subscription:            "projects/my-project/subscriptions/otlp-subscription",
+				RetryOnLogConsumerError: true,
 				FlowControlConfig: FlowControlConfig{
 					TriggerAckBatchDuration: 10 * time.Second,
 					StreamAckDeadline:       60 * time.Second,

@@ -30,7 +30,8 @@ exclude:
   - go.opentelemetry.io/obi # requires upstream's local source-tree replace
 
 receivers:
-  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/signalfxreceiver ${OTEL_VERSION}
+  # Removed upstream in v0.165.0 (deprecated in favour of OTLP); pinned to its last release.
+  - gomod: github.com/open-telemetry/opentelemetry-collector-contrib/receiver/signalfxreceiver v0.164.1
   - gomod: github.com/observiq/bindplane-otel-collector/receiver/routereceiver v1.95.0
   - gomod: github.com/cardinalhq/cardinalhq-otel-collector/receiver/googlecloudpubsubreceiver ${OTEL_VERSION}
     path: ./receiver/googlecloudpubsubreceiver

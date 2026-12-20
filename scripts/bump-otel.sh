@@ -63,6 +63,15 @@ for mod in $(find . -name go.mod -not -path './distribution/*'); do
     cd "$dir"
     for m in $(awk -v o="$OLD" -v os="$OLD_STABLE" -v n="$NEW" -v ns="$NEW_STABLE" \
       '$2==o {print $1"@"n} $2==os {print $1"@"ns}' go.mod); do
+      # A beta module that graduated to stable has no $NEW tag: try the core
+      # stable twin, else leave it for tidy and the bumped modules to raise.
+      if [ "${m##*@}" = "$NEW" ] && ! go list -m "$m" >/dev/null 2>&1; then
+        m="${m%@*}@$NEW_STABLE"
+        if ! go list -m "$m" >/dev/null 2>&1; then
+          echo "    note: ${m%@*} has no $NEW or $NEW_STABLE; check it by hand"
+          continue
+        fi
+      fi
       go mod edit -require="$m"
     done
     go mod tidy

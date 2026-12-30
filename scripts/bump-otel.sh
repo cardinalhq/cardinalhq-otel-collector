@@ -25,20 +25,23 @@ cd "$(dirname "$0")/.."
 YAML=cardinalhq-otel-collector.yaml
 
 OLD=$(awk -F= '/^OTEL_VERSION=/{print $2}' Makefile)
-# ponytail: stable (v1.x) core modules track the beta (v0.x) minor with a fixed offset of 94
-minor() { echo "$1" | cut -d. -f2; }
-OLD_STABLE="v1.$(( $(minor "$OLD") - 94 )).0"
-NEW_STABLE="v1.$(( $(minor "$NEW") - 94 )).0"
-echo "bumping $OLD -> $NEW ($OLD_STABLE -> $NEW_STABLE)"
+echo "bumping $OLD -> $NEW"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+# Modules can graduate from beta to stable between releases. Resolve by
+# module path so we also pick up components pinned to intermediate releases.
+for repo in opentelemetry-collector opentelemetry-collector-contrib; do
+  curl -fsSL "https://raw.githubusercontent.com/open-telemetry/$repo/$NEW/versions.yaml" \
+    -o "$tmp/$repo.yaml"
+  yq -r '."module-sets"[] | .version as $v | .modules[] + " " + $v' \
+    "$tmp/$repo.yaml" >> "$tmp/versions"
+done
 curl -fsSL "https://raw.githubusercontent.com/open-telemetry/opentelemetry-collector-releases/$NEW/distributions/otelcol-contrib/manifest.yaml" \
   -o "$tmp/upstream.yaml"
 sed "s/\${OTEL_VERSION}/$NEW/g" manifest-cardinalhq.yaml > "$tmp/overlay.yaml"
 
-# Merge: upstream sections minus excludes, plus overlay extras. Upstream's
-# `replaces` is intentionally dropped (only used for its obi source-tree hack).
+# Keep upstream dependency replacements except for the excluded OBI source tree.
 sed -n '1,14p' manifest-cardinalhq.yaml > "$YAML" # reuse license header
 cat >> "$YAML" <<EOF
 
@@ -48,8 +51,8 @@ cat >> "$YAML" <<EOF
 EOF
 EXCLUDE_RE=$(yq '.exclude | join("|")' "$tmp/overlay.yaml")
 export EXCLUDE_RE
-yq 'del(.replaces, .dist) | ... comments="" |
-    with_entries(.value |= map(select(.gomod | test(strenv(EXCLUDE_RE)) | not)))' \
+yq 'del(.dist) | ... comments="" |
+    with_entries(.value |= map(select((.gomod // .) | test(strenv(EXCLUDE_RE)) | not)))' \
   "$tmp/upstream.yaml" > "$tmp/base.yaml"
 yq 'del(.exclude) | ... comments=""' "$tmp/overlay.yaml" > "$tmp/extras.yaml"
 yq eval-all 'select(fi==0) *+ select(fi==1)' "$tmp/base.yaml" "$tmp/extras.yaml" >> "$YAML"
@@ -61,8 +64,8 @@ for mod in $(find . -name go.mod -not -path './distribution/*'); do
   echo "==> $dir"
   (
     cd "$dir"
-    for m in $(awk -v o="$OLD" -v os="$OLD_STABLE" -v n="$NEW" -v ns="$NEW_STABLE" \
-      '$2==o {print $1"@"n} $2==os {print $1"@"ns}' go.mod); do
+    for m in $(awk 'NR==FNR {versions[$1]=$2; next}
+      $1 in versions && $2 != versions[$1] {print $1"@"versions[$1]}' "$tmp/versions" go.mod); do
       go mod edit -require="$m"
     done
     go mod tidy

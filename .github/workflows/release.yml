@@ -1,7 +1,7 @@
 name: goreleaser-release-latest
 
 # GA tags (vX.Y.Z, not vX.Y.Z-*): goreleaser builds the multi-arch image in
-# Actions and pushes it to public ECR, then the GitHub Release is published.
+# Actions. Publish and verify it on public ECR and GHCR before the GitHub Release.
 
 on:
   push:
@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      packages: write
       id-token: write   # AWS OIDC for ECR push
     steps:
       - uses: actions/checkout@v6
@@ -90,24 +91,50 @@ jobs:
 
       # Keyless-sign the immutable digest (never the mutable tag) with this
       # workflow's OIDC identity, then prove the signature verifies.
-      - name: Sign image
+      - name: Sign ECR image
         env:
           DIGEST: ${{ steps.digest.outputs.digest }}
         run: cosign sign --yes "public.ecr.aws/cardinalhq.io/cardinalhq-otel-collector@${DIGEST}"
-      - name: Verify signature
+
+      - name: Login to GHCR
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121 # v4.1.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Copy multi-arch image to GHCR
+        uses: cardinalhq/actions/copy-image@9ca2ec0a9ba18f4d28c4f160d26b41cd1bcd07dc # v1
+        with:
+          source: public.ecr.aws/cardinalhq.io/cardinalhq-otel-collector@${{ steps.digest.outputs.digest }}
+          targets: ghcr.io/cardinalhq/cardinalhq-otel-collector:${{ github.ref_name }}
+
+      - name: Check GHCR digest and sign image
+        env:
+          DIGEST: ${{ steps.digest.outputs.digest }}
+        run: |
+          image=ghcr.io/cardinalhq/cardinalhq-otel-collector
+          live=$(docker buildx imagetools inspect "$image:$GITHUB_REF_NAME" --format '{{.Manifest.Digest}}')
+          [ "$live" = "$DIGEST" ] || { echo "::error::GHCR digest $live differs from built digest $DIGEST"; exit 1; }
+          cosign sign --yes "$image@$DIGEST"
+
+      - name: Verify signatures
         env:
           DIGEST: ${{ steps.digest.outputs.digest }}
           IDENTITY_REGEXP: '^https://github\.com/cardinalhq/cardinalhq-otel-collector/\.github/workflows/release\.yml@refs/tags/v[0-9]+\.[0-9]+\.[0-9]+$'
         run: |
-          cosign verify \
-            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-            --certificate-identity-regexp "$IDENTITY_REGEXP" \
-            "public.ecr.aws/cardinalhq.io/cardinalhq-otel-collector@${DIGEST}" > /dev/null
+          for image in public.ecr.aws/cardinalhq.io/cardinalhq-otel-collector ghcr.io/cardinalhq/cardinalhq-otel-collector; do
+            cosign verify \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-identity-regexp "$IDENTITY_REGEXP" \
+              "$image@$DIGEST" > /dev/null
+          done
           exact="${IDENTITY_REGEXP%/*}/${GITHUB_REF_NAME//./\\.}\$"
           {
-            echo "## Signed image"
+            echo "## Signed images"
             echo ""
             echo "- \`public.ecr.aws/cardinalhq.io/cardinalhq-otel-collector@${DIGEST}\`"
+            echo "- \`ghcr.io/cardinalhq/cardinalhq-otel-collector@${DIGEST}\`"
             echo "- verify: \`cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity-regexp '$exact' <image>\`"
           } >> "$GITHUB_STEP_SUMMARY"
 

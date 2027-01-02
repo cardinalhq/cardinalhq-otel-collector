@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/cardinalhq/oteltools/pkg/translate"
+	"math"
 	"strconv"
 	"time"
 
@@ -33,6 +34,18 @@ func (p *aggregationProcessor) emit(now time.Time) {
 		return
 	}
 	p.lastEmitCheck = now
+	p.emitClosed(now)
+}
+
+// shutdown emits the windows still held in memory. Their datapoints were
+// already removed from the incoming batches, so nothing else will send them.
+func (p *aggregationProcessor) shutdown(context.Context) error {
+	p.emitClosed(time.UnixMilli(math.MaxInt64))
+	return nil
+}
+
+// emitClosed emits the windows that have closed by now.
+func (p *aggregationProcessor) emitClosed(now time.Time) {
 	mi := p.aggregatorI.Emit(now)
 	for _, set := range mi {
 		p.emitSetI(set)

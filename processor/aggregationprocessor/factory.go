@@ -54,5 +54,6 @@ func createMetricsProcessor(ctx context.Context, set processor.Settings, cfg com
 	return processorhelper.NewMetrics(
 		ctx, set, cfg, nextConsumer,
 		p.ConsumeMetrics,
-		processorhelper.WithCapabilities(p.Capabilities()))
+		processorhelper.WithCapabilities(p.Capabilities()),
+		processorhelper.WithShutdown(p.shutdown))
 }
